@@ -13,23 +13,18 @@ import joblib
 import pandas as pd
 import streamlit as st
 
-# load the model from the same folder as this script (works regardless of cwd)
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "best_engine_model_v1.joblib")
 
-# the exact feature names the model was trained on (see prep.py / train.py)
 FEATURES = [
     "engine_rpm", "lub_oil_pressure", "fuel_pressure",
     "coolant_pressure", "lub_oil_temp", "coolant_temp",
 ]
 
-# set_page_config must be the FIRST Streamlit command in the script
 st.set_page_config(page_title="Engine Predictive Maintenance", page_icon="🛠️")
-
 
 @st.cache_resource
 def load_model():
     return joblib.load(MODEL_PATH)
-
 
 model = load_model()
 
@@ -39,7 +34,6 @@ st.write(
     "sensor readings. Enter the current readings below and click **Predict**."
 )
 
-# --- collect the six sensor inputs ---
 st.subheader("Sensor readings")
 col1, col2 = st.columns(2)
 
@@ -53,7 +47,6 @@ with col2:
     lub_oil_temp = st.number_input("Lub Oil Temperature", min_value=0.0, max_value=120.0, value=77.0, step=0.01)
     coolant_temp = st.number_input("Coolant Temperature", min_value=0.0, max_value=200.0, value=78.0, step=0.01)
 
-# --- assemble a single-row dataframe with the exact training feature names ---
 input_df = pd.DataFrame([{
     "engine_rpm": engine_rpm,
     "lub_oil_pressure": lub_oil_pressure,
@@ -64,7 +57,9 @@ input_df = pd.DataFrame([{
 }])[FEATURES]
 
 st.subheader("Model input")
-st.dataframe(input_df)
+# show the readings without the Arrow-based dataframe widget (avoids the
+# pyarrow dependency, which fails to import on Streamlit Community Cloud)
+st.json(input_df.to_dict(orient="records")[0])
 
 if st.button("Predict"):
     pred = model.predict(input_df)[0]
