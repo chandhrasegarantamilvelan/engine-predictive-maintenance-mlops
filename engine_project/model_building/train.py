@@ -2,9 +2,16 @@
 Model training script with experiment tracking (Rubric 4 - Model Building).
 
 Loads the train/test splits, builds an imputation + Random Forest pipeline,
-tunes it with GridSearchCV, logs the tuned parameters and evaluation metrics to
-MLflow, and saves the best pipeline into the deployment folder so the workflow
-can commit it back to the repo.
+tunes it with GridSearchCV, and logs the experiment to MLflow:
+
+* a PARENT run wraps the whole grid search and records the best parameters and
+  the final held-out test metrics;
+* one NESTED run per grid configuration records that configuration's parameters
+  and its cross-validated score (mean + std), so the MLflow experiment contains
+  one run for every combination explored during tuning - not only the winner.
+
+The best pipeline is saved into the deployment folder so the workflow can commit
+it back to the repo and the Streamlit app can load it.
 """
 
 import os
@@ -58,10 +65,27 @@ def main():
     grid = GridSearchCV(pipe, param_grid, cv=5, scoring="f1", n_jobs=-1)
 
     mlflow.set_experiment("engine-predictive-maintenance")
-    with mlflow.start_run():
-        grid.fit(Xtrain[FEATURES], ytrain)
-        best = grid.best_estimator_
 
+    # PARENT run wraps the whole tuning job.
+    with mlflow.start_run(run_name="rf_grid_search"):
+        grid.fit(Xtrain[FEATURES], ytrain)
+
+        # ---- log EVERY configuration explored during tuning as a nested run ----
+        # One nested run per grid combination, each with its own parameters and
+        # cross-validated F1 (mean + std). This is the full tuning record, not
+        # just the winner.
+        cv = grid.cv_results_
+        n_candidates = len(cv["params"])
+        for i in range(n_candidates):
+            with mlflow.start_run(run_name=f"candidate_{i + 1}", nested=True):
+                mlflow.log_params(cv["params"][i])
+                mlflow.log_metric("mean_cv_f1", cv["mean_test_score"][i])
+                mlflow.log_metric("std_cv_f1", cv["std_test_score"][i])
+                mlflow.log_metric("rank_cv_f1", int(cv["rank_test_score"][i]))
+        print(f"Logged {n_candidates} nested runs (one per grid configuration).")
+
+        # ---- evaluate the best estimator on the held-out test set ----
+        best = grid.best_estimator_
         preds = best.predict(Xtest[FEATURES])
         metrics = {
             "accuracy": accuracy_score(ytest, preds),
@@ -71,6 +95,7 @@ def main():
             "cv_best_f1": grid.best_score_,
         }
 
+        # the PARENT run records the best params + the final test metrics
         mlflow.log_params(grid.best_params_)
         mlflow.log_metrics(metrics)
 
